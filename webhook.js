@@ -327,7 +327,7 @@ module.exports = async (req, res) => {
     /* =====================================================
        6️⃣ SELEÇÃO DE BENEFICIÁRIO
     ===================================================== */
-    if (listId?.startsWith("BEN_")) {
+    if (listReplyId?.startsWith("BEN_")) {
       const [, categoria, ...rest] = listId.split("_");
       const beneficiario = decodeURIComponent(rest.join("_"));
 
