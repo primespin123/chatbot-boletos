@@ -1,82 +1,68 @@
+/* =====================================================
+   PROCESSADOR DE PDFs DE BOLETOS
+   
+   Extrai dados de boletos de PDFs usando IA
+===================================================== */
+
 const fs = require("fs");
 const db = require("./db");
-const pdfjsLib = require("pdfjs-dist/legacy/build/pdf.js");
-const { createCanvas } = require("canvas");
-const { JSDOM } = require("jsdom");
+const { pdfjsLib } = require("./pdfSetup");
 const OpenAI = require("openai");
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_KEY });
+/* =====================================================
+   CONFIGURAÇÃO OPENAI
+===================================================== */
+const openai = new OpenAI({ 
+  apiKey: process.env.OPENAI_KEY 
+});
 
-/* ================= PDFJS SETUP ================= */
-const { window } = new JSDOM("");
-global.DOMMatrix = window.DOMMatrix;
-global.ImageData = window.ImageData;
-global.Path2D = window.Path2D;
-global.document = window.document;
-global.CanvasRenderingContext2D =
-  createCanvas(1, 1).getContext("2d").constructor;
+const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
 
-/* ================= UTIL ================= */
+/* =====================================================
+   UTILITÁRIOS
+===================================================== */
 function normalizarDataMysql(data) {
   if (!data || !data.includes("/")) return null;
-  const [d, m, y] = data.split("/");
-  return `${y}-${m}-${d}`;
+  
+  const parts = data.split("/");
+  if (parts.length !== 3) return null;
+  
+  const [d, m, y] = parts;
+  return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
 }
 
-/* ================= EXTRAIR TEXTO ================= */
+/* =====================================================
+   EXTRAIR TEXTO DO PDF
+===================================================== */
 async function extrairTextoPdf(buffer, senha = null) {
-  const doc = await pdfjsLib.getDocument({
-    data: buffer,
-    password: senha || undefined
-  }).promise;
+  const options = { data: buffer };
+  if (senha) options.password = senha;
 
+  const doc = await pdfjsLib.getDocument(options).promise;
   let texto = "";
+
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
     const content = await page.getTextContent();
-    texto += content.items.map(i => i.str).join(" ") + "\n";
+    texto += content.items.map(item => item.str).join(" ") + "\n";
   }
 
   return texto;
 }
 
-/* ================= IA ================= */
-async function interpretarBoletoIA(texto) {
-  const ai = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
-    temperature: 0,
-    messages: [
-      {
-        role: "system",
-        content: `
-Se o texto NÃO for um boleto bancário, responda:
-{"isBoleto": false}
-
-Se FOR boleto, responda APENAS JSON com:
-beneficiario, pagador, codigoBarras, valor, vencimento (DD/MM/YYYY)
-`
-      },
-      {
-        role: "user",
-        content: texto.slice(0, 12000)
-      }
-    ]
-  });
-
-  return JSON.parse(
-    ai.choices[0].message.content.replace(/```json|```/g, "")
-  );
-}
-
-/* ================= FILTRO BOLETO (USADO AGORA) ================= */
+/* =====================================================
+   VERIFICAR SE PARECE BOLETO
+===================================================== */
 function pareceBoleto(texto) {
   if (!texto) return false;
 
   const limpo = texto.replace(/\s+/g, "");
 
-  if (/\d{44}/.test(limpo)) return true;     // código de barras
-  if (/\d{47,48}/.test(limpo)) return true;  // linha digitável
+  // Código de barras (44 dígitos) ou linha digitável (47-48 dígitos)
+  if (/\d{44}/.test(limpo)) return true;
+  if (/\d{47,48}/.test(limpo)) return true;
 
+  // Palavras-chave
   const palavras = [
     "linha digitável",
     "código de barras",
@@ -85,7 +71,9 @@ function pareceBoleto(texto) {
     "vencimento",
     "nosso número",
     "cedente",
-    "sacado"
+    "sacado",
+    "beneficiário",
+    "pagador"
   ];
 
   const lower = texto.toLowerCase();
@@ -93,20 +81,79 @@ function pareceBoleto(texto) {
 }
 
 /* =====================================================
-   PDF COM SENHA
+   INTERPRETAR BOLETO COM IA
+===================================================== */
+async function interpretarBoletoIA(texto) {
+  const systemPrompt = `
+Você é um extrator de dados de boletos bancários brasileiros.
+
+Se o texto NÃO for um boleto bancário válido, responda:
+{"isBoleto": false}
+
+Se FOR um boleto válido, extraia e responda APENAS JSON:
+{
+  "isBoleto": true,
+  "beneficiario": "Nome da empresa/pessoa que receberá",
+  "pagador": "Nome de quem deve pagar",
+  "codigoBarras": "Código de barras ou linha digitável (apenas números)",
+  "valor": "Valor numérico (ex: 150.00)",
+  "vencimento": "DD/MM/YYYY"
+}
+
+Regras:
+- Código de barras deve ter 44-48 dígitos
+- Se não encontrar algum campo, use null
+- Não invente dados
+`.trim();
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: OPENAI_MODEL,
+      temperature: 0,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: texto.slice(0, 12000) }
+      ]
+    });
+
+    const content = response.choices[0].message.content
+      .replace(/```json|```/g, "")
+      .trim();
+
+    return JSON.parse(content);
+
+  } catch (err) {
+    console.error("❌ Erro na IA:", err.message);
+    return { isBoleto: false };
+  }
+}
+
+/* =====================================================
+   PROCESSAR PDF COM SENHA
 ===================================================== */
 async function processarPdfComSenha(pdfId, senha, userId) {
   const [[pdf]] = await db.query(
     "SELECT * FROM pdf WHERE id = ? AND userId = ? AND ignored = 0",
     [pdfId, userId]
   );
-  if (!pdf) return;
+
+  if (!pdf) {
+    console.warn(`⚠️ PDF ${pdfId} não encontrado ou ignorado`);
+    return;
+  }
+
+  if (!fs.existsSync(pdf.path)) {
+    console.error(`❌ Arquivo não existe: ${pdf.path}`);
+    await db.query("UPDATE pdf SET ignored = 1 WHERE id = ?", [pdfId]);
+    return;
+  }
 
   const buffer = new Uint8Array(fs.readFileSync(pdf.path));
   const texto = await extrairTextoPdf(buffer, senha);
 
-  /* 🚫 NÃO É BOLETO */
+  // Não é boleto
   if (!pareceBoleto(texto)) {
+    console.log(`📄 PDF ${pdfId} não parece ser boleto - ignorando`);
     await db.query(
       "UPDATE pdf SET ignored = 1, processed = 1 WHERE id = ?",
       [pdfId]
@@ -117,6 +164,7 @@ async function processarPdfComSenha(pdfId, senha, userId) {
   const json = await interpretarBoletoIA(texto);
 
   if (json.isBoleto === false || !json.codigoBarras) {
+    console.log(`📄 PDF ${pdfId} - IA não identificou como boleto`);
     await db.query(
       "UPDATE pdf SET ignored = 1, processed = 1 WHERE id = ?",
       [pdfId]
@@ -124,16 +172,19 @@ async function processarPdfComSenha(pdfId, senha, userId) {
     return;
   }
 
+  // Verifica duplicação
   const [dup] = await db.query(
     "SELECT id FROM boletos WHERE userId = ? AND codigoBarras = ? LIMIT 1",
     [userId, json.codigoBarras]
   );
 
   if (dup.length) {
+    console.log(`🔄 Boleto já existe - código: ${json.codigoBarras}`);
     await db.query("UPDATE pdf SET processed = 1 WHERE id = ?", [pdfId]);
     return;
   }
 
+  // Insere boleto
   await db.query(
     `
     INSERT INTO boletos
@@ -155,23 +206,36 @@ async function processarPdfComSenha(pdfId, senha, userId) {
     "UPDATE pdf SET processed = 1, senha = ? WHERE id = ?",
     [senha, pdfId]
   );
+
+  console.log(`✅ Boleto criado do PDF ${pdfId} - ${json.beneficiario}`);
 }
 
 /* =====================================================
-   PDF SEM SENHA
+   PROCESSAR PDF SEM SENHA
 ===================================================== */
 async function processarPdfSemSenha(pdfId, userId) {
   const [[pdf]] = await db.query(
     "SELECT * FROM pdf WHERE id = ? AND userId = ? AND ignored = 0",
     [pdfId, userId]
   );
-  if (!pdf) return;
+
+  if (!pdf) {
+    console.warn(`⚠️ PDF ${pdfId} não encontrado ou ignorado`);
+    return;
+  }
+
+  if (!fs.existsSync(pdf.path)) {
+    console.error(`❌ Arquivo não existe: ${pdf.path}`);
+    await db.query("UPDATE pdf SET ignored = 1 WHERE id = ?", [pdfId]);
+    return;
+  }
 
   const buffer = new Uint8Array(fs.readFileSync(pdf.path));
   const texto = await extrairTextoPdf(buffer);
 
-  /* 🚫 NÃO É BOLETO */
+  // Não é boleto
   if (!pareceBoleto(texto)) {
+    console.log(`📄 PDF ${pdfId} não parece ser boleto - ignorando`);
     await db.query(
       "UPDATE pdf SET ignored = 1, processed = 1 WHERE id = ?",
       [pdfId]
@@ -182,6 +246,7 @@ async function processarPdfSemSenha(pdfId, userId) {
   const json = await interpretarBoletoIA(texto);
 
   if (json.isBoleto === false || !json.codigoBarras) {
+    console.log(`📄 PDF ${pdfId} - IA não identificou como boleto`);
     await db.query(
       "UPDATE pdf SET ignored = 1, processed = 1 WHERE id = ?",
       [pdfId]
@@ -189,16 +254,19 @@ async function processarPdfSemSenha(pdfId, userId) {
     return;
   }
 
+  // Verifica duplicação
   const [dup] = await db.query(
     "SELECT id FROM boletos WHERE userId = ? AND codigoBarras = ? LIMIT 1",
     [userId, json.codigoBarras]
   );
 
   if (dup.length) {
+    console.log(`🔄 Boleto já existe - código: ${json.codigoBarras}`);
     await db.query("UPDATE pdf SET processed = 1 WHERE id = ?", [pdfId]);
     return;
   }
 
+  // Insere boleto
   await db.query(
     `
     INSERT INTO boletos
@@ -217,10 +285,11 @@ async function processarPdfSemSenha(pdfId, userId) {
   );
 
   await db.query("UPDATE pdf SET processed = 1 WHERE id = ?", [pdfId]);
+  console.log(`✅ Boleto criado do PDF ${pdfId} - ${json.beneficiario}`);
 }
 
 /* =====================================================
-   CRON – PDFs SEM SENHA
+   PROCESSAR TODOS PDFs SEM SENHA (CRON)
 ===================================================== */
 async function processarPdfsSemSenha(userId) {
   const [pdfs] = await db.query(
@@ -235,14 +304,24 @@ async function processarPdfsSemSenha(userId) {
     [userId]
   );
 
+  console.log(`📄 PDFs sem senha para processar: ${pdfs.length}`);
+
   for (const pdf of pdfs) {
-    await processarPdfSemSenha(pdf.id, userId);
+    try {
+      await processarPdfSemSenha(pdf.id, userId);
+    } catch (err) {
+      console.error(`❌ Erro ao processar PDF ${pdf.id}:`, err.message);
+    }
   }
 }
 
-/* ================= EXPORTS ================= */
+/* =====================================================
+   EXPORTS
+===================================================== */
 module.exports = {
   processarPdfComSenha,
   processarPdfSemSenha,
-  processarPdfsSemSenha
+  processarPdfsSemSenha,
+  extrairTextoPdf,
+  pareceBoleto
 };
