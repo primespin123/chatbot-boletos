@@ -1,9 +1,86 @@
 const db = require("./db");
+const { getCategoriaLabel, CATEGORIAS } = require("./ai");
 
 /* =====================================================
-   BENEFICIÁRIOS (AGRUPADOS POR USUÁRIO)
+   LISTAR CATEGORIAS COM CONTAGEM
 ===================================================== */
-async function getBeneficiariosDoBanco(userId, categoria) {
+async function getCategoriasComContagem(userId, status = null) {
+  if (!userId) {
+    throw new Error("USER_ID_OBRIGATORIO");
+  }
+
+  let sql = `
+    SELECT categoria, COUNT(*) as total
+    FROM boletos
+    WHERE userId = ?
+  `;
+  const params = [userId];
+
+  if (status === "pagos") {
+    sql += " AND status = 'pago'";
+  } else if (status === "pendentes") {
+    sql += " AND status != 'pago'";
+  }
+
+  sql += " GROUP BY categoria ORDER BY total DESC";
+
+  try {
+    const [rows] = await db.query(sql, params);
+    
+    // Mapeia para incluir emoji e nome
+    return rows.map(r => {
+      const cat = CATEGORIAS[r.categoria] || CATEGORIAS.outros;
+      return {
+        id: r.categoria,
+        emoji: cat.emoji,
+        nome: cat.nome,
+        label: `${cat.emoji} ${cat.nome}`,
+        total: r.total
+      };
+    });
+  } catch (err) {
+    console.error("❌ Erro ao buscar categorias:", err.message);
+    return [];
+  }
+}
+
+/* =====================================================
+   BENEFICIÁRIOS POR CATEGORIA
+===================================================== */
+async function getBeneficiariosPorCategoria(userId, categoria, status = null) {
+  if (!userId) {
+    throw new Error("USER_ID_OBRIGATORIO");
+  }
+
+  let sql = `
+    SELECT DISTINCT beneficiario
+    FROM boletos
+    WHERE userId = ?
+      AND categoria = ?
+  `;
+  const params = [userId, categoria];
+
+  if (status === "pagos") {
+    sql += " AND status = 'pago'";
+  } else if (status === "pendentes") {
+    sql += " AND status != 'pago'";
+  }
+
+  sql += " ORDER BY beneficiario ASC";
+
+  try {
+    const [rows] = await db.query(sql, params);
+    return rows.map(r => r.beneficiario).filter(Boolean);
+  } catch (err) {
+    console.error("❌ Erro ao buscar beneficiários:", err.message);
+    return [];
+  }
+}
+
+/* =====================================================
+   BENEFICIÁRIOS (AGRUPADOS POR USUÁRIO) - LEGADO
+===================================================== */
+async function getBeneficiariosDoBanco(userId, statusOuCategoria) {
   if (!userId) {
     throw new Error("USER_ID_OBRIGATORIO");
   }
@@ -15,11 +92,18 @@ async function getBeneficiariosDoBanco(userId, categoria) {
   `;
   const params = [userId];
 
-  if (categoria === "pagos") {
+  // Verifica se é categoria ou status
+  const categorias = Object.keys(CATEGORIAS);
+  
+  if (categorias.includes(statusOuCategoria)) {
+    // É uma categoria
+    sql += " AND categoria = ?";
+    params.push(statusOuCategoria);
+  } else if (statusOuCategoria === "pagos") {
     sql += " AND status = 'pago'";
-  } else if (categoria === "atrasados") {
+  } else if (statusOuCategoria === "atrasados" || statusOuCategoria === "pendentes") {
     sql += " AND status != 'pago'";
-  } else if (categoria === "novos") {
+  } else if (statusOuCategoria === "novos") {
     sql += " AND DATE(criadoEm) = CURDATE()";
   }
 
