@@ -108,6 +108,33 @@ O sistema categoriza automaticamente os boletos via IA:
 | Compras / Cartões | 🛒 | Magazine, Americanas, Cartões |
 | Outros | 📋 | Demais boletos |
 
+## 🔔 Notificações Automáticas
+
+### Novos Boletos
+Quando um novo boleto é detectado no Gmail, o usuário recebe:
+```
+🔔 Novo boleto detectado!
+🏦 CPFL Energia
+💰 Valor: R$ 150,00
+📅 Vencimento: 15/01/2025
+```
+
+### Lembretes
+O usuário pode pedir lembretes naturalmente:
+- "me lembra em 3 dias"
+- "avisa amanhã sobre esse boleto"
+- "lembra em uma semana"
+
+### Boletos Vencendo
+Notificação automática às 9h para boletos vencendo em 3 dias.
+
+## 🤖 IA Contextual (Aysha)
+
+A Aysha responde de forma humanizada e contextualizada:
+- **Sobre boletos**: Mostra menu, cria lembretes, envia código
+- **Fora do contexto**: Educadamente redireciona para o sistema
+- **Saudações**: Responde de forma amigável
+
 ## 📊 Fluxo do Sistema
 
 1. **Gmail Monitor** (cron.js)
