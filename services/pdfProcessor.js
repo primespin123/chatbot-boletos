@@ -224,6 +224,18 @@ async function processarPdfComSenha(pdfId, senha, userId) {
   );
 
   console.log(`✅ Boleto criado do PDF ${pdfId} - ${json.beneficiario} [${categoria}]`);
+
+  // Notifica usuário sobre novo boleto
+  try {
+    await notificarNovoBoleto(userId, {
+      beneficiario: json.beneficiario,
+      valor: json.valor,
+      vencimento: json.vencimento,
+      categoria
+    });
+  } catch (notifErr) {
+    console.error("⚠️ Erro ao notificar:", notifErr.message);
+  }
 }
 
 /* =====================================================
