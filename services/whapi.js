@@ -322,6 +322,8 @@ module.exports = {
   sendImage,
   sendBeneficiarioList,
   sendBoletoComBotoes,
+  sendMainMenu,
   sendCategoryMenu,
+  sendCategoryMenuLegacy,
   normalize
 };
