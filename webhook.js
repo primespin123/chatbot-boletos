@@ -30,7 +30,16 @@ const {
 
 const pdfUnlocker = require("./services/pdfUnlocker");
 const { getSession, setSession, clearSession } = require("./services/sessions");
-const { askAI, interpretIntent, getCategoriaLabel, CATEGORIAS } = require("./services/ai");
+const { 
+  askAI, 
+  interpretIntent, 
+  getCategoriaLabel, 
+  getRespostaHumanizada,
+  extrairAcao,
+  limparResposta,
+  CATEGORIAS 
+} = require("./services/ai");
+const { criarLembrete } = require("./services/lembretes");
 const db = require("./services/db");
 
 /* =====================================================
