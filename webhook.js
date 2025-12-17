@@ -262,12 +262,7 @@ module.exports = async (req, res) => {
     /* =====================================================
        4️⃣ SELEÇÃO DE PDF COM SENHA
     ===================================================== */
-    const listId = normalizeId(
-      msg.interactive?.list_reply?.id ||
-      msg.reply?.list_reply?.id
-    );
-
-    if (listId?.startsWith("PDF_")) {
+    if (listReplyId?.startsWith("PDF_")) {
       const nomeArquivo = decodeURIComponent(listId.replace("PDF_", ""));
       const pdfs = await getPdfsComSenha(whatsappId);
 
