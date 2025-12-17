@@ -1,35 +1,37 @@
-const axios = require("axios");
+/* =====================================================
+   WEBHOOK - HANDLER PRINCIPAL DO WHATSAPP
+   
+   Processa mensagens recebidas via WHAPI
+===================================================== */
 
-/* ================= WHAPI ================= */
 const {
   sendText,
   sendBeneficiarioList,
-  sendBoletoComBotoes
+  sendBoletoComBotoes,
+  sendCategoryMenu
 } = require("./services/whapi");
 
-/* ================= BOLETOS ================= */
 const {
   getBeneficiariosDoBanco,
   getBoletos,
-  saveComprovante
+  saveComprovante,
+  getBoletoById
 } = require("./services/boletos");
 
-/* ================= PDF COM SENHA ================= */
 const {
   getPdfsComSenha,
   getPdfById,
   getBeneficiariosComPdfSenha
 } = require("./services/pdfSenha");
 
-/* ================= PROCESSADORES ================= */
 const pdfUnlocker = require("./services/pdfUnlocker");
-
-/* ================= SESSÃO / IA ================= */
-const { getSession, setSession } = require("./services/sessions");
-const { askAI } = require("./services/ai");
+const { getSession, setSession, clearSession } = require("./services/sessions");
+const { askAI, interpretIntent } = require("./services/ai");
 const db = require("./services/db");
 
-/* ================= UTIL ================= */
+/* =====================================================
+   UTILITÁRIOS
+===================================================== */
 function normalizeId(id) {
   if (!id) return null;
   return id.replace("ButtonsV3:", "").replace("ListV3:", "").trim();
@@ -37,10 +39,8 @@ function normalizeId(id) {
 
 function normalizarValor(valor) {
   if (!valor) return 0;
-
   if (typeof valor === "number") return valor;
 
-  // Remove R$, espaços, pontos de milhar e troca vírgula por ponto
   const limpo = valor
     .toString()
     .replace(/[^\d,.-]/g, "")
@@ -51,359 +51,383 @@ function normalizarValor(valor) {
   return isNaN(num) ? 0 : num;
 }
 
-
 function formatarBoletoCompleto(b) {
+  const valor = normalizarValor(b.valor).toLocaleString("pt-BR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+
+  const vencimento = b.vencimento
+    ? new Date(b.vencimento).toLocaleDateString("pt-BR")
+    : "-";
+
   return (
     `🧾 *Boleto*\n\n` +
-    `🏦 *Beneficiário:* ${b.beneficiario}\n` +
+    `🏦 *Beneficiário:* ${b.beneficiario || "-"}\n` +
     `👤 *Pagador:* ${b.pagador || "-"}\n` +
-    `💰 *Valor:* R$ ${normalizarValor(b.valor).toLocaleString("pt-BR", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2
-})}\n` +
-    `📅 *Vencimento:* ${
-      b.vencimento
-        ? new Date(b.vencimento).toLocaleDateString("pt-BR")
-        : "-"
-    }\n` +
-    `📌 *Status:* ${b.status}\n\n` +
-    `📋 *Código de Barras:*\n${b.codigoBarras}`
+    `💰 *Valor:* R$ ${valor}\n` +
+    `📅 *Vencimento:* ${vencimento}\n` +
+    `📌 *Status:* ${b.status || "pendente"}\n\n` +
+    `📋 *Código de Barras:*\n${b.codigoBarras || "-"}`
   );
-}
-
-/* ================= WEBHOOK ================= */
-module.exports = async (req, res) => {
-  res.send("OK");
-
-  const msg = req.body?.messages?.[0];
-  if (!msg || msg.from_me) return;
-
-  const from = msg.from;
-  const text = (msg.text?.body || msg.body || "").trim();
-  const sess = getSession(from) || {};
-  const whatsappId = from.replace(/\D/g, "");
-
-  console.log("🚨 MSG:", {
-    type: msg.type,
-    from,
-    text,
-    sess
-  });
-
-  /* =====================================================
-     0️⃣ CONSULTA USUÁRIO NO BANCO
-  ===================================================== */
-  const [userRows] = await db.query(
-    "SELECT id, nome FROM users WHERE whatsappId = ? LIMIT 1",
-    [whatsappId]
-  );
-
-  /* =====================================================
-     🔐 USUÁRIO NÃO EXISTE → CADASTRO
-  ===================================================== */
-  if (!userRows.length) {
-    await sendText(
-      from,
-      "👋 Olá!\n\n" +
-      "Identificamos que você ainda não possui cadastro em nosso sistema.\n\n" +
-      "📝 Para continuar, faça seu cadastro pelo link abaixo:\n\n" +
-      "👉 https://app.ayshaia.com/register\n\n" +
-      "✅ Após concluir o cadastro, volte aqui e envie qualquer mensagem."
-    );
-    return;
-  }
-
-  /* =====================================================
-     ✅ USUÁRIO EXISTE → GARANTE SESSÃO
-  ===================================================== */
-  const userDbId = userRows[0].id;
-
-  setSession(from, {
-    ...sess,
-    userDbId,
-    registrado: true
-  });
-
-  /* =====================================================
-     1️⃣ RECEBER COMPROVANTE
-  ===================================================== */
-  if (sess.awaitingProofFor && msg.type === "image") {
-    console.log("📸 Recebendo comprovante | Boleto:", sess.awaitingProofFor);
-
-    await saveComprovante(
-      sess.awaitingProofFor,
-      msg.image.preview
-    );
-
-    await sendText(
-      from,
-      "✅ Comprovante recebido!\n💜 Boleto marcado como *PAGO*."
-    );
-
-    // mantém sessão limpa, mas preserva user
-    setSession(from, {
-      userDbId,
-      registrado: true
-    });
-
-    return;
-  }
-
-  /* =====================================================
-     2️⃣ MENU BOLETOS
-  ===================================================== */
-  if (text.toLowerCase() === "boletos") {
-    await axios.post(
-      "https://gate.whapi.cloud/messages/interactive",
-      {
-        to: whatsappId + "@s.whatsapp.net",
-        type: "list",
-        header: { text: "💜 Central de Boletos" },
-        body: { text: "Escolha uma categoria:" },
-        action: {
-          list: {
-            label: "Selecionar",
-            sections: [
-              {
-                title: "Categorias",
-                rows: [
-                  { id: "CAT_com_senha", title: "🔐 Boletos com senha" },
-                  { id: "CAT_atrasados", title: "⏰ Pendentes" },
-                  { id: "CAT_pagos", title: "✅ Pagos" }
-                ]
-              }
-            ]
-          }
-        }
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${process.env.WHAPI_TOKEN}`,
-          "Content-Type": "application/json"
-        }
-      }
-    );
-    return;
-  }
-
-  /* =====================================================
-     3️⃣ SELEÇÃO DE CATEGORIA
-  ===================================================== */
-  const categoryId = normalizeId(
-    msg.interactive?.list_reply?.id ||
-    msg.reply?.list_reply?.id
-  );
-
-  if (categoryId?.startsWith("CAT_")) {
-    const categoria = categoryId.replace("CAT_", "");
-
-    let beneficiarios = [];
-
-    if (categoria === "com_senha") {
-      beneficiarios = await getBeneficiariosComPdfSenha(userDbId);
-    } else {
-      beneficiarios = await getBeneficiariosDoBanco(
-        userDbId,
-        categoria
-      );
-    }
-
-    if (!beneficiarios.length) {
-      await sendText(from, "💜 Nenhum boleto encontrado.");
-      return;
-    }
-
-    setSession(from, {
-      userDbId,
-      categoria,
-      registrado: true
-    });
-
-    await sendBeneficiarioList(from, categoria, beneficiarios);
-    return;
-  }
-
-  /* =====================================================
-     4️⃣ SELEÇÃO DO BENEFICIÁRIO
-  ===================================================== */
-  const listId = normalizeId(
-    msg.interactive?.list_reply?.id ||
-    msg.reply?.list_reply?.id
-  );
-
-  console.log("🧪 LIST_ID RECEBIDO:", listId);
-  if (listId?.startsWith("PDF_")) {
-  const nomeArquivo = decodeURIComponent(
-    listId.replace("PDF_", "")
-  );
-
-    const pdfs = await getPdfsComSenha(whatsappId);
-  if (!pdfs.length) {
-    await sendText(from, "🔐 Nenhum PDF com senha encontrado.");
-    return;
-  }
-
-  const pdf = pdfs[0];
-
-  setSession(from, {
-    userDbId,
-    awaitingPdfPasswordFor: pdf.id,
-    registrado: true
-  });
-
-  await sendText(
-    from,
-    `🔐 *PDF com senha*\n\n📄 Arquivo: ${pdf.nomeArquivo}\n\n👉 Envie a *senha do PDF* para continuar ou digite *pular*.`
-  );
-
-  return;
 }
 
 /* =====================================================
-     3️⃣ RECEBER SENHA OU PULAR
-  ===================================================== */
-  if (sess.awaitingPdfPasswordFor && text) {
-    const pdfId = sess.awaitingPdfPasswordFor;
-    const pdf = await getPdfById(pdfId, sess.userDbId);
+   WEBHOOK HANDLER PRINCIPAL
+===================================================== */
+module.exports = async (req, res) => {
+  // Responde imediatamente ao WHAPI
+  res.send("OK");
 
-    if (!pdf) {
-      await sendText(from, "❌ PDF não encontrado.");
-      setSession(from, {});
-      return;
-    }
+  try {
+    const msg = req.body?.messages?.[0];
+    
+    // Validações básicas
+    if (!msg) return;
+    if (msg.from_me) return;
 
-    if (text.toLowerCase() === "pular") {
-      await sendText(from, "⏭️ PDF pulado.");
-      setSession(from, {});
-      return;
-    }
+    const from = msg.from;
+    const text = (msg.text?.body || msg.body || "").trim();
+    const sess = getSession(from) || {};
+    const whatsappId = from.replace(/\D/g, "");
 
-    try {
-      await pdfUnlocker.processarPdfComSenha(
-        pdf,
-        text,
-        sess.userDbId
-      );
+    console.log("📨 MSG:", { type: msg.type, from, text: text.slice(0, 50) });
 
-      await sendText(
-        from,
-        "✅ PDF desbloqueado e boleto processado com sucesso."
-      );
-
-      setSession(from, {});
-      return;
-
-    } catch (err) {
-      if (err.message === "SENHA_INVALIDA") {
-        await sendText(
-          from,
-          "❌ *Senha incorreta.*\n👉 Tente novamente ou digite *pular*."
-        );
-        return;
-      }
-
-      console.error("❌ ERRO PDF:", err.message);
-      await sendText(
-        from,
-        "❌ Erro ao processar o PDF.\n👉 Tente outra senha ou digite *pular*."
-      );
-      return;
-    }
-  }
-
-  if (listId?.startsWith("BEN_")) {
-    const [, categoria, ...rest] = listId.split("_");
-    const beneficiario = decodeURIComponent(rest.join("_"));
-
-    console.log("🧪 BENEFICIARIO PARSEADO:", {
-      userDbId,
-      categoria,
-      beneficiario
-    });
-
-    const boletos = await getBoletos(
-      userDbId,
-      beneficiario,
-      categoria
+    /* =====================================================
+       0️⃣ CONSULTA USUÁRIO NO BANCO
+    ===================================================== */
+    const [userRows] = await db.query(
+      "SELECT id, nome FROM users WHERE whatsappId = ? LIMIT 1",
+      [whatsappId]
     );
 
-    if (!boletos.length) {
-      await sendText(from, "💜 Nenhum boleto encontrado.");
+    /* =====================================================
+       🔐 USUÁRIO NÃO CADASTRADO
+    ===================================================== */
+    if (!userRows.length) {
+      await sendText(
+        from,
+        "👋 Olá!\n\n" +
+        "Identificamos que você ainda não possui cadastro em nosso sistema.\n\n" +
+        "📝 Para continuar, faça seu cadastro pelo link abaixo:\n\n" +
+        "👉 https://app.ayshaia.com/register\n\n" +
+        "✅ Após concluir o cadastro, volte aqui e envie qualquer mensagem."
+      );
       return;
     }
 
+    const userDbId = userRows[0].id;
+    const userName = userRows[0].nome || "Usuário";
+
+    // Atualiza sessão com dados do usuário
     setSession(from, {
+      ...sess,
       userDbId,
-      boletos,
-      boletoIndex: 0,
+      userName,
       registrado: true
     });
 
-    const primeiro = boletos[0];
+    /* =====================================================
+       1️⃣ RECEBER COMPROVANTE (IMAGEM)
+    ===================================================== */
+    if (sess.awaitingProofFor && msg.type === "image") {
+      console.log("📸 Recebendo comprovante | Boleto:", sess.awaitingProofFor);
 
-    await sendBoletoComBotoes(
-      from,
-      formatarBoletoCompleto(primeiro),
-      primeiro.id,
-      primeiro.status !== "pago"
+      const success = await saveComprovante(
+        sess.awaitingProofFor,
+        msg.image?.preview || msg.image?.url || ""
+      );
+
+      if (success) {
+        await sendText(from, "✅ Comprovante recebido!\n💜 Boleto marcado como *PAGO*.");
+      } else {
+        await sendText(from, "❌ Erro ao salvar comprovante. Tente novamente.");
+      }
+
+      // Limpa sessão mantendo dados do usuário
+      setSession(from, { userDbId, userName, registrado: true });
+      return;
+    }
+
+    /* =====================================================
+       2️⃣ MENU DE BOLETOS
+    ===================================================== */
+    if (text.toLowerCase() === "boletos" || text.toLowerCase() === "menu") {
+      await sendCategoryMenu(from);
+      return;
+    }
+
+    /* =====================================================
+       3️⃣ SELEÇÃO DE CATEGORIA
+    ===================================================== */
+    const categoryId = normalizeId(
+      msg.interactive?.list_reply?.id ||
+      msg.reply?.list_reply?.id
     );
 
-    return;
-  }
+    if (categoryId?.startsWith("CAT_")) {
+      const categoria = categoryId.replace("CAT_", "");
 
-  /* =====================================================
-     5️⃣ BOTÕES
-  ===================================================== */
-  const buttonId = normalizeId(
-    msg.interactive?.button_reply?.id ||
-    msg.reply?.buttons_reply?.id
-  );
+      let beneficiarios = [];
 
-  if (buttonId && sess.boletos) {
+      if (categoria === "com_senha") {
+        beneficiarios = await getBeneficiariosComPdfSenha(userDbId);
+      } else {
+        beneficiarios = await getBeneficiariosDoBanco(userDbId, categoria);
+      }
 
-    if (buttonId === "BTN_NEXT") {
-      const index = (sess.boletoIndex || 0) + 1;
-
-      if (index >= sess.boletos.length) {
-        await sendText(from, "✅ Último boleto.");
+      if (!beneficiarios.length) {
+        await sendText(from, "💜 Nenhum boleto encontrado nesta categoria.");
         return;
       }
 
       setSession(from, {
-        ...sess,
         userDbId,
-        boletoIndex: index
+        userName,
+        categoria,
+        registrado: true
       });
 
-      const b = sess.boletos[index];
+      await sendBeneficiarioList(from, categoria, beneficiarios);
+      return;
+    }
 
+    /* =====================================================
+       4️⃣ SELEÇÃO DE PDF COM SENHA
+    ===================================================== */
+    const listId = normalizeId(
+      msg.interactive?.list_reply?.id ||
+      msg.reply?.list_reply?.id
+    );
+
+    if (listId?.startsWith("PDF_")) {
+      const nomeArquivo = decodeURIComponent(listId.replace("PDF_", ""));
+      const pdfs = await getPdfsComSenha(whatsappId);
+
+      if (!pdfs.length) {
+        await sendText(from, "🔐 Nenhum PDF com senha encontrado.");
+        return;
+      }
+
+      const pdf = pdfs.find(p => p.nomeArquivo === nomeArquivo) || pdfs[0];
+
+      setSession(from, {
+        userDbId,
+        userName,
+        awaitingPdfPasswordFor: pdf.id,
+        registrado: true
+      });
+
+      await sendText(
+        from,
+        `🔐 *PDF com senha*\n\n` +
+        `📄 Arquivo: ${pdf.nomeArquivo}\n\n` +
+        `👉 Envie a *senha do PDF* para continuar ou digite *pular*.`
+      );
+      return;
+    }
+
+    /* =====================================================
+       5️⃣ RECEBER SENHA DO PDF
+    ===================================================== */
+    if (sess.awaitingPdfPasswordFor && text) {
+      const pdfId = sess.awaitingPdfPasswordFor;
+      const pdf = await getPdfById(pdfId, sess.userDbId);
+
+      if (!pdf) {
+        await sendText(from, "❌ PDF não encontrado.");
+        clearSession(from);
+        return;
+      }
+
+      // Pular PDF
+      if (text.toLowerCase() === "pular") {
+        await sendText(from, "⏭️ PDF pulado.");
+        setSession(from, { userDbId, userName, registrado: true });
+        return;
+      }
+
+      try {
+        await pdfUnlocker.processarPdfComSenha(pdf, text, sess.userDbId);
+        await sendText(from, "✅ PDF desbloqueado e boleto processado com sucesso!");
+        setSession(from, { userDbId, userName, registrado: true });
+      } catch (err) {
+        if (err.message === "SENHA_INVALIDA") {
+          await sendText(from, "❌ *Senha incorreta.*\n👉 Tente novamente ou digite *pular*.");
+        } else {
+          console.error("❌ Erro PDF:", err.message);
+          await sendText(from, "❌ Erro ao processar o PDF.\n👉 Tente outra senha ou digite *pular*.");
+        }
+      }
+      return;
+    }
+
+    /* =====================================================
+       6️⃣ SELEÇÃO DE BENEFICIÁRIO
+    ===================================================== */
+    if (listId?.startsWith("BEN_")) {
+      const [, categoria, ...rest] = listId.split("_");
+      const beneficiario = decodeURIComponent(rest.join("_"));
+
+      console.log("👤 Beneficiário selecionado:", beneficiario);
+
+      const boletos = await getBoletos(userDbId, beneficiario, categoria);
+
+      if (!boletos.length) {
+        await sendText(from, "💜 Nenhum boleto encontrado para este beneficiário.");
+        return;
+      }
+
+      setSession(from, {
+        userDbId,
+        userName,
+        boletos,
+        boletoIndex: 0,
+        categoria,
+        beneficiario,
+        registrado: true
+      });
+
+      const primeiro = boletos[0];
       await sendBoletoComBotoes(
+        from,
+        formatarBoletoCompleto(primeiro),
+        primeiro.id,
+        primeiro.status !== "pago"
+      );
+      return;
+    }
+
+    /* =====================================================
+       7️⃣ BOTÕES DE AÇÃO
+    ===================================================== */
+    const buttonId = normalizeId(
+      msg.interactive?.button_reply?.id ||
+      msg.reply?.buttons_reply?.id
+    );
+
+    if (buttonId && sess.boletos) {
+      // PRÓXIMO BOLETO
+      if (buttonId === "BTN_NEXT") {
+        const index = (sess.boletoIndex || 0) + 1;
+
+        if (index >= sess.boletos.length) {
+          await sendText(from, "✅ Este foi o último boleto da lista.");
+          return;
+        }
+
+        setSession(from, { ...sess, boletoIndex: index });
+
+        const b = sess.boletos[index];
+        await sendBoletoComBotoes(
           from,
           formatarBoletoCompleto(b),
           b.id,
           b.status !== "pago"
         );
+        return;
+      }
 
-      return;
+      // ENVIAR COMPROVANTE
+      if (buttonId.startsWith("BTN_PROOF_")) {
+        const boletoId = buttonId.replace("BTN_PROOF_", "");
+        setSession(from, { ...sess, awaitingProofFor: boletoId });
+        await sendText(from, "📎 Envie a *foto do comprovante* de pagamento.");
+        return;
+      }
+
+      // COPIAR CÓDIGO DE BARRAS
+      if (buttonId.startsWith("BTN_COPY_")) {
+        const boletoId = buttonId.replace("BTN_COPY_", "");
+        const boleto = sess.boletos.find(b => String(b.id) === boletoId) || sess.boletos[sess.boletoIndex || 0];
+
+        if (boleto?.codigoBarras) {
+          await sendText(from, `📋 *Código de Barras:*\n\n\`${boleto.codigoBarras}\``);
+        } else {
+          await sendText(from, "❌ Código de barras não encontrado.");
+        }
+        return;
+      }
     }
 
-    if (buttonId.startsWith("BTN_PROOF_")) {
-      const boletoId = buttonId.replace("BTN_PROOF_", "");
+    /* =====================================================
+       8️⃣ INTERPRETAR INTENÇÃO POR TEXTO
+    ===================================================== */
+    if (text) {
+      const intent = interpretIntent(text);
+      console.log("🧠 Intent:", intent);
 
-      setSession(from, {
-        ...sess,
-        userDbId,
-        awaitingProofFor: boletoId
-      });
+      // Menu
+      if (intent.intent === "menu") {
+        await sendText(
+          from,
+          `Olá, ${userName}! 💜\n\n` +
+          `Sou a Aysha, sua assistente de boletos!\n\n` +
+          `Digite *boletos* para ver suas opções.`
+        );
+        return;
+      }
 
-      await sendText(from, "📎 Envie a *foto do comprovante*.");
-      return;
+      // Boletos
+      if (intent.intent === "boletos") {
+        await sendCategoryMenu(from);
+        return;
+      }
+
+      // Categoria específica
+      if (intent.categoria) {
+        const beneficiarios = await getBeneficiariosDoBanco(userDbId, intent.categoria);
+        
+        if (!beneficiarios.length) {
+          await sendText(from, "💜 Nenhum boleto encontrado nesta categoria.");
+          return;
+        }
+
+        await sendBeneficiarioList(from, intent.categoria, beneficiarios);
+        return;
+      }
+
+      // Próximo boleto por texto
+      if (intent.intent === "proximo_boleto" && sess.boletos) {
+        const index = (sess.boletoIndex || 0) + 1;
+        
+        if (index >= sess.boletos.length) {
+          await sendText(from, "✅ Este foi o último boleto.");
+          return;
+        }
+
+        setSession(from, { ...sess, boletoIndex: index });
+        const b = sess.boletos[index];
+        await sendBoletoComBotoes(from, formatarBoletoCompleto(b), b.id, b.status !== "pago");
+        return;
+      }
+
+      // Copiar código por texto
+      if (intent.intent === "copiar_codigo" && sess.boletos) {
+        const boleto = sess.boletos[sess.boletoIndex || 0];
+        if (boleto?.codigoBarras) {
+          await sendText(from, `📋 *Código de Barras:*\n\n\`${boleto.codigoBarras}\``);
+        }
+        return;
+      }
+
+      // Pular PDF
+      if (intent.intent === "pular_pdf" && sess.awaitingPdfPasswordFor) {
+        await sendText(from, "⏭️ PDF pulado.");
+        setSession(from, { userDbId, userName, registrado: true });
+        return;
+      }
     }
+
+    /* =====================================================
+       9️⃣ FALLBACK - IA CONVERSACIONAL
+    ===================================================== */
+    if (text) {
+      const reply = await askAI(text);
+      await sendText(from, reply);
+    }
+
+  } catch (err) {
+    console.error("❌ ERRO NO WEBHOOK:", err.message);
   }
-
-  /* =====================================================
-     6️⃣ FALLBACK IA
-  ===================================================== */
-  const reply = await askAI(text);
-  await sendText(from, reply);
 };
