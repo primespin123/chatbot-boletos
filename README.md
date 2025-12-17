@@ -94,6 +94,20 @@ pm2 start cron.js --name aysha-cron
 | `próximo` | Próximo boleto da lista |
 | `pular` | Pula PDF com senha |
 
+## 📁 Categorias de Boletos
+
+O sistema categoriza automaticamente os boletos via IA:
+
+| Categoria | Emoji | Exemplos |
+|-----------|-------|----------|
+| Luz / Energia | 💡 | CPFL, CEMIG, ENEL, COPEL, Light |
+| Água | 💧 | SABESP, COPASA, SANEPAR, CEDAE |
+| Aluguel | 🏠 | Imobiliárias, Condomínios |
+| Telefone / Internet | 📱 | VIVO, CLARO, TIM, NET, SKY |
+| Bancos / Financeiras | 🏦 | Bradesco, Itaú, Santander, Nubank |
+| Compras / Cartões | 🛒 | Magazine, Americanas, Cartões |
+| Outros | 📋 | Demais boletos |
+
 ## 📊 Fluxo do Sistema
 
 1. **Gmail Monitor** (cron.js)
