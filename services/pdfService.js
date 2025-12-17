@@ -1,85 +1,144 @@
+/* =====================================================
+   SERVIÇO DE PDF - SALVAR E GERENCIAR ARQUIVOS
+   
+   Recebe PDFs do Gmail e salva localmente
+===================================================== */
+
 const fs = require("fs");
 const path = require("path");
-const crypto = require("crypto");
 const db = require("./db");
-
-const pdfjsLib = require("pdfjs-dist/legacy/build/pdf");
-const { createCanvas } = require("canvas");
-const { JSDOM } = require("jsdom");
-
-const { window } = new JSDOM();
-global.DOMMatrix = window.DOMMatrix;
-global.ImageData = window.ImageData;
-global.Path2D = window.Path2D;
-global.document = window.document;
-global.CanvasRenderingContext2D =
-  createCanvas(1, 1).getContext("2d").constructor;
+const { pdfjsLib } = require("./pdfSetup");
 
 /* =====================================================
-   SALVAR PDF (ANTI DUPLICAÇÃO)
+   CONFIGURAÇÃO
+===================================================== */
+const UPLOAD_DIR = process.env.UPLOAD_DIR || "/www/wwwroot/zap/uploads/pdfs";
+
+/* =====================================================
+   SALVAR PDF (COM DETECÇÃO DE SENHA)
 ===================================================== */
 async function salvarPdf({ userId, gmailMessageId, nomeArquivo, base64 }) {
-  const dir = `/www/wwwroot/zap/uploads/pdfs/${userId}`;
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  if (!userId || !gmailMessageId || !base64) {
+    throw new Error("PARAMETROS_OBRIGATORIOS: userId, gmailMessageId, base64");
+  }
 
-  const filePath = path.join(dir, `${gmailMessageId}.pdf`);
+  // Cria diretório do usuário se não existir
+  const userDir = path.join(UPLOAD_DIR, String(userId));
+  if (!fs.existsSync(userDir)) {
+    fs.mkdirSync(userDir, { recursive: true });
+  }
+
+  // Salva arquivo
+  const filePath = path.join(userDir, `${gmailMessageId}.pdf`);
   const buffer = Buffer.from(base64, "base64");
-
   fs.writeFileSync(filePath, buffer);
 
-  // 1️⃣ Detecta se tem senha
+  // Detecta se tem senha
   let isEncrypted = 0;
   try {
-    await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
+    await pdfjsLib.getDocument({ 
+      data: new Uint8Array(buffer) 
+    }).promise;
     isEncrypted = 0;
-  } catch {
+  } catch (err) {
+    // Se falhou ao abrir, provavelmente tem senha
     isEncrypted = 1;
   }
 
-  // 2️⃣ Insere ou recupera o PDF
+  // Insere ou atualiza no banco
   const [result] = await db.query(
     `
     INSERT INTO pdf
-      (userId, gmailMessageId, nomeArquivo, path, isEncrypted, processed)
-    VALUES (?, ?, ?, ?, ?, 0)
+      (userId, gmailMessageId, nomeArquivo, path, isEncrypted, processed, ignored)
+    VALUES (?, ?, ?, ?, ?, 0, 0)
     ON DUPLICATE KEY UPDATE
       id = LAST_INSERT_ID(id),
       path = VALUES(path),
-      nomeArquivo = VALUES(nomeArquivo)
+      nomeArquivo = VALUES(nomeArquivo),
+      isEncrypted = VALUES(isEncrypted)
     `,
-    [userId, gmailMessageId, nomeArquivo, filePath, isEncrypted]
+    [userId, gmailMessageId, nomeArquivo || "documento.pdf", filePath, isEncrypted]
   );
 
   const pdfId = result.insertId;
 
   console.log(
-    `📄 PDF salvo | id=${pdfId} | user=${userId} | encrypted=${isEncrypted}`
+    `📄 PDF salvo | id=${pdfId} | user=${userId} | encrypted=${isEncrypted ? "SIM" : "NÃO"}`
   );
 
-  // 3️⃣ SE NÃO TIVER SENHA → PROCESSA NA HORA
+  // Se não tiver senha, processa automaticamente
   if (isEncrypted === 0) {
     try {
       const { processarPdfSemSenha } = require("./pdfProcessor");
-
       await processarPdfSemSenha(pdfId, userId);
-
-      // ⚠️ SÓ MARCA processed AQUI
-      await db.query(
-        "UPDATE pdf SET processed = 1 WHERE id = ?",
-        [pdfId]
-      );
-
-      console.log(`✅ PDF ${pdfId} processado → boleto criado`);
+      console.log(`✅ PDF ${pdfId} processado automaticamente`);
     } catch (err) {
-      console.error(
-        `❌ Falha ao processar PDF ${pdfId}:`,
-        err.message
-      );
-      // NÃO marca processed → cron pode tentar depois
+      console.error(`❌ Erro ao processar PDF ${pdfId}:`, err.message);
+      // Não marca como processed - cron tentará novamente
     }
   }
 
-  return { pdfId, filePath, isEncrypted };
+  return { 
+    pdfId, 
+    filePath, 
+    isEncrypted: isEncrypted === 1 
+  };
 }
 
-module.exports = { salvarPdf };
+/* =====================================================
+   OBTER PDF POR ID
+===================================================== */
+async function getPdfById(pdfId, userId = null) {
+  let sql = "SELECT * FROM pdf WHERE id = ?";
+  const params = [pdfId];
+
+  if (userId) {
+    sql += " AND userId = ?";
+    params.push(userId);
+  }
+
+  sql += " LIMIT 1";
+
+  try {
+    const [rows] = await db.query(sql, params);
+    return rows.length ? rows[0] : null;
+  } catch (err) {
+    console.error("❌ Erro ao buscar PDF:", err.message);
+    return null;
+  }
+}
+
+/* =====================================================
+   DELETAR PDF
+===================================================== */
+async function deletarPdf(pdfId, userId) {
+  try {
+    const pdf = await getPdfById(pdfId, userId);
+    
+    if (!pdf) {
+      return { success: false, message: "PDF não encontrado" };
+    }
+
+    // Remove arquivo físico
+    if (pdf.path && fs.existsSync(pdf.path)) {
+      fs.unlinkSync(pdf.path);
+    }
+
+    // Remove do banco
+    await db.query("DELETE FROM pdf WHERE id = ?", [pdfId]);
+
+    return { success: true, message: "PDF removido" };
+  } catch (err) {
+    console.error("❌ Erro ao deletar PDF:", err.message);
+    return { success: false, message: err.message };
+  }
+}
+
+/* =====================================================
+   EXPORTS
+===================================================== */
+module.exports = { 
+  salvarPdf,
+  getPdfById,
+  deletarPdf
+};
