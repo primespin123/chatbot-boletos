@@ -4,6 +4,8 @@
    - Monitora Gmail para novos PDFs de boletos
    - Detecta PDFs com senha
    - Processa PDFs sem senha automaticamente
+   - Envia lembretes de boletos
+   - Notifica boletos vencendo
 ===================================================== */
 
 require("dotenv").config();
@@ -12,17 +14,25 @@ const db = require("./services/db");
 const { monitorarGmail } = require("./services/gmailMonitor");
 const { detectarSenhaPdf } = require("./services/pdfPasswordDetector");
 const { processarPdfsSemSenha } = require("./services/pdfProcessor");
+const { 
+  processarLembretes, 
+  notificarBoletosVencendo 
+} = require("./services/notificacoes");
 
 /* =====================================================
    CONFIGURAÇÃO
 ===================================================== */
-const CRON_INTERVAL = process.env.CRON_INTERVAL || "*/1 * * * *"; // A cada 1 minuto
+const CRON_GMAIL = process.env.CRON_GMAIL || "*/5 * * * *"; // A cada 5 minutos
+const CRON_LEMBRETES = process.env.CRON_LEMBRETES || "*/1 * * * *"; // A cada 1 minuto
+const CRON_VENCIMENTOS = process.env.CRON_VENCIMENTOS || "0 9 * * *"; // Às 9h todos os dias
 
 console.log("======================================");
-console.log("⏰ CRON - AYSHA BOT");
+console.log("⏰ CRON - AYSHA BOT v2.0");
 console.log("======================================");
 console.log(`📅 Iniciado: ${new Date().toLocaleString("pt-BR")}`);
-console.log(`⏱️ Intervalo: ${CRON_INTERVAL}`);
+console.log(`📧 Gmail: ${CRON_GMAIL}`);
+console.log(`⏰ Lembretes: ${CRON_LEMBRETES}`);
+console.log(`📋 Vencimentos: ${CRON_VENCIMENTOS}`);
 console.log("======================================");
 
 /* =====================================================
@@ -39,11 +49,11 @@ console.log("======================================");
 })();
 
 /* =====================================================
-   FUNÇÃO PRINCIPAL DO CRON
+   CRON 1: MONITORAR GMAIL E PROCESSAR PDFs
 ===================================================== */
-async function executarCron() {
+cron.schedule(CRON_GMAIL, async () => {
   console.log("\n======================================");
-  console.log("⏰ CRON EXECUTANDO");
+  console.log("📧 CRON GMAIL EXECUTANDO");
   console.log(`📅 ${new Date().toLocaleString("pt-BR")}`);
   console.log("======================================");
 
@@ -59,42 +69,67 @@ async function executarCron() {
     console.log(`👥 Usuários com Gmail: ${users.length}`);
 
     for (const user of users) {
-      console.log(`\n------------------------------`);
-      console.log(`👤 USER: ${user.id} | ${user.email}`);
+      console.log(`\n👤 USER: ${user.id} | ${user.email}`);
 
       try {
         // 1. Monitorar Gmail
-        console.log("📧 Monitorando Gmail...");
         await monitorarGmail(user);
 
         // 2. Detectar PDFs com senha
-        console.log("🔐 Detectando PDFs com senha...");
         await detectarSenhaPdf(user);
 
         // 3. Processar PDFs sem senha
-        console.log("📄 Processando PDFs sem senha...");
         await processarPdfsSemSenha(user.id);
 
-        console.log(`✅ Usuário ${user.id} processado com sucesso`);
+        console.log(`✅ Usuário ${user.id} processado`);
         
       } catch (err) {
         console.error(`❌ ERRO USER ${user.id}:`, err.message);
       }
     }
 
-    console.log("\n======================================");
-    console.log("✅ CRON FINALIZADO");
-    console.log("======================================");
+    console.log("✅ CRON GMAIL FINALIZADO");
 
   } catch (err) {
-    console.error("❌ ERRO GERAL DO CRON:", err.message);
+    console.error("❌ ERRO GERAL:", err.message);
   }
-}
+});
 
 /* =====================================================
-   AGENDAMENTO
+   CRON 2: PROCESSAR LEMBRETES
 ===================================================== */
-cron.schedule(CRON_INTERVAL, executarCron);
+cron.schedule(CRON_LEMBRETES, async () => {
+  try {
+    const enviados = await processarLembretes();
+    if (enviados > 0) {
+      console.log(`⏰ ${enviados} lembretes enviados`);
+    }
+  } catch (err) {
+    console.error("❌ ERRO LEMBRETES:", err.message);
+  }
+});
 
-// Executa imediatamente ao iniciar (opcional)
-// executarCron();
+/* =====================================================
+   CRON 3: NOTIFICAR BOLETOS VENCENDO (DIÁRIO)
+===================================================== */
+cron.schedule(CRON_VENCIMENTOS, async () => {
+  console.log("\n======================================");
+  console.log("📋 CRON VENCIMENTOS EXECUTANDO");
+  console.log(`📅 ${new Date().toLocaleString("pt-BR")}`);
+  console.log("======================================");
+
+  try {
+    // Notifica boletos vencendo em 3 dias
+    const notificados = await notificarBoletosVencendo(3);
+    console.log(`📨 ${notificados} notificações de vencimento enviadas`);
+  } catch (err) {
+    console.error("❌ ERRO VENCIMENTOS:", err.message);
+  }
+});
+
+/* =====================================================
+   LOG DE HEARTBEAT (A CADA 30 MIN)
+===================================================== */
+cron.schedule("*/30 * * * *", () => {
+  console.log(`💓 Cron ativo | ${new Date().toLocaleString("pt-BR")}`);
+});
