@@ -93,6 +93,16 @@ Campos obrigatórios:
 - codigoBarras: Código de barras ou linha digitável (apenas números, 44-48 dígitos)
 - valor: Valor numérico (ex: 150.00)
 - vencimento: Data no formato DD/MM/YYYY
+- categoria: luz|agua|aluguel|telefone|banco|compras|outros
+
+Regras para categoria:
+- luz: contas de energia elétrica
+- agua: contas de água/saneamento
+- aluguel: aluguel, condomínio
+- telefone: telefone, internet, TV
+- banco: bancos, financeiras
+- compras: lojas, cartões
+- outros: quando não se encaixar
 
 Se não for um boleto válido, responda: {"isBoleto": false}
 
