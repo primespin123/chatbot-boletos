@@ -119,9 +119,9 @@ async function getBeneficiariosDoBanco(userId, statusOuCategoria) {
 }
 
 /* =====================================================
-   BOLETOS POR BENEFICIÁRIO
+   BOLETOS POR CATEGORIA E/OU BENEFICIÁRIO
 ===================================================== */
-async function getBoletos(userId, beneficiario, categoria) {
+async function getBoletos(userId, beneficiario, categoriaOuStatus) {
   if (!userId) {
     throw new Error("USER_ID_OBRIGATORIO");
   }
@@ -130,16 +130,28 @@ async function getBoletos(userId, beneficiario, categoria) {
     SELECT *
     FROM boletos
     WHERE userId = ?
-      AND beneficiario LIKE ?
   `;
 
-  const params = [userId, `%${beneficiario}%`];
+  const params = [userId];
 
-  if (categoria === "pagos") {
+  // Filtro por beneficiário
+  if (beneficiario) {
+    sql += " AND beneficiario LIKE ?";
+    params.push(`%${beneficiario}%`);
+  }
+
+  // Verifica se é categoria ou status
+  const categorias = Object.keys(CATEGORIAS);
+  
+  if (categorias.includes(categoriaOuStatus)) {
+    // É uma categoria
+    sql += " AND categoria = ?";
+    params.push(categoriaOuStatus);
+  } else if (categoriaOuStatus === "pagos") {
     sql += " AND status = 'pago'";
-  } else if (categoria === "atrasados") {
+  } else if (categoriaOuStatus === "atrasados" || categoriaOuStatus === "pendentes") {
     sql += " AND status != 'pago'";
-  } else if (categoria === "novos") {
+  } else if (categoriaOuStatus === "novos") {
     sql += " AND DATE(criadoEm) = CURDATE()";
   }
 
@@ -150,6 +162,40 @@ async function getBoletos(userId, beneficiario, categoria) {
     return rows;
   } catch (err) {
     console.error("❌ Erro ao buscar boletos:", err.message);
+    return [];
+  }
+}
+
+/* =====================================================
+   BOLETOS POR CATEGORIA (NOVO)
+===================================================== */
+async function getBoletosPorCategoria(userId, categoria, status = null) {
+  if (!userId) {
+    throw new Error("USER_ID_OBRIGATORIO");
+  }
+
+  let sql = `
+    SELECT *
+    FROM boletos
+    WHERE userId = ?
+      AND categoria = ?
+  `;
+
+  const params = [userId, categoria];
+
+  if (status === "pagos") {
+    sql += " AND status = 'pago'";
+  } else if (status === "pendentes") {
+    sql += " AND status != 'pago'";
+  }
+
+  sql += " ORDER BY vencimento ASC";
+
+  try {
+    const [rows] = await db.query(sql, params);
+    return rows;
+  } catch (err) {
+    console.error("❌ Erro ao buscar boletos por categoria:", err.message);
     return [];
   }
 }
