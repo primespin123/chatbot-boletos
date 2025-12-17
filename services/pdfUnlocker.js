@@ -8,6 +8,7 @@ const fs = require("fs");
 const db = require("./db");
 const { pdfjsLib } = require("./pdfSetup");
 const OpenAI = require("openai");
+const { categorizarBoleto } = require("./ai");
 
 /* =====================================================
    CONFIGURAÇÃO OPENAI
