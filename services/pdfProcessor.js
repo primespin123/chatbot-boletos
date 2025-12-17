@@ -195,12 +195,15 @@ async function processarPdfComSenha(pdfId, senha, userId) {
     return;
   }
 
+  // Determina categoria (IA ou fallback por palavras-chave)
+  const categoria = json.categoria || categorizarBoleto(json.beneficiario);
+
   // Insere boleto
   await db.query(
     `
     INSERT INTO boletos
-    (userId, beneficiario, pagador, codigoBarras, valor, vencimento, status, pdfId)
-    VALUES (?, ?, ?, ?, ?, ?, 'pendente', ?)
+    (userId, beneficiario, pagador, codigoBarras, valor, vencimento, status, categoria, pdfId)
+    VALUES (?, ?, ?, ?, ?, ?, 'pendente', ?, ?)
     `,
     [
       userId,
@@ -209,6 +212,7 @@ async function processarPdfComSenha(pdfId, senha, userId) {
       json.codigoBarras,
       json.valor || "0",
       normalizarDataMysql(json.vencimento),
+      categoria,
       pdfId
     ]
   );
@@ -218,7 +222,7 @@ async function processarPdfComSenha(pdfId, senha, userId) {
     [senha, pdfId]
   );
 
-  console.log(`✅ Boleto criado do PDF ${pdfId} - ${json.beneficiario}`);
+  console.log(`✅ Boleto criado do PDF ${pdfId} - ${json.beneficiario} [${categoria}]`);
 }
 
 /* =====================================================
