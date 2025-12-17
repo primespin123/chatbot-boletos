@@ -97,10 +97,20 @@ Se FOR um boleto válido, extraia e responda APENAS JSON:
   "pagador": "Nome de quem deve pagar",
   "codigoBarras": "Código de barras ou linha digitável (apenas números)",
   "valor": "Valor numérico (ex: 150.00)",
-  "vencimento": "DD/MM/YYYY"
+  "vencimento": "DD/MM/YYYY",
+  "categoria": "luz|agua|aluguel|telefone|banco|compras|outros"
 }
 
-Regras:
+Regras para categoria:
+- luz: contas de energia elétrica (CPFL, CEMIG, ENEL, COPEL, etc)
+- agua: contas de água/saneamento (SABESP, COPASA, etc)
+- aluguel: aluguel, condomínio, imobiliárias
+- telefone: telefone, internet, TV (VIVO, CLARO, TIM, NET, SKY)
+- banco: bancos, financeiras, empréstimos
+- compras: lojas, cartões, e-commerce
+- outros: quando não se encaixar nas anteriores
+
+Regras gerais:
 - Código de barras deve ter 44-48 dígitos
 - Se não encontrar algum campo, use null
 - Não invente dados
