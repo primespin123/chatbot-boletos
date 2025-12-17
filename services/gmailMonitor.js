@@ -1,44 +1,48 @@
+/* =====================================================
+   MONITOR DE GMAIL
+   
+   Busca e-mails com anexos PDF de boletos
+===================================================== */
+
 const { google } = require("googleapis");
 const db = require("./db");
 const { salvarPdf } = require("./pdfService");
 
 /* =====================================================
-   MONITORAR GMAIL (TOKEN RENOVA SÓ QUANDO NECESSÁRIO)
+   MONITORAR GMAIL DE UM USUÁRIO
 ===================================================== */
 async function monitorarGmail(user) {
-  if (!user || !user.id) {
-    throw new Error("USER_INVALIDO_NO_MONITOR_GMAIL");
+  // Validações
+  if (!user?.id) {
+    throw new Error("USER_INVALIDO");
   }
-
-  console.log("\n==============================");
-  console.log("📩 INICIANDO MONITORAMENTO GMAIL");
-  console.log("👤 USER ID:", user.id);
-  console.log("📧 EMAIL:", user.email);
-  console.log("==============================");
 
   if (!user.gmail_accessToken || !user.gmail_refreshToken) {
     throw new Error("TOKEN_GMAIL_INCOMPLETO");
   }
 
+  console.log(`\n📧 MONITORANDO GMAIL | User ${user.id} | ${user.email}`);
+
   /* =====================================================
-     ⏱️ VERIFICA SE TOKEN PRECISA SER RENOVADO
+     VERIFICAR SE PRECISA RENOVAR TOKEN
   ===================================================== */
   let precisaRenovar = false;
 
   if (!user.gmail_lastSync) {
     precisaRenovar = true;
   } else {
-    const last = new Date(user.gmail_lastSync);
+    const lastSync = new Date(user.gmail_lastSync);
     const agora = new Date();
-    const diffMin = (agora - last) / 1000 / 60;
+    const diffMinutos = (agora - lastSync) / 1000 / 60;
 
-    if (diffMin >= 50) {
+    // Renova a cada 50 minutos (token expira em 60)
+    if (diffMinutos >= 50) {
       precisaRenovar = true;
     }
   }
 
   /* =====================================================
-     🔐 CONFIGURA OAUTH
+     CONFIGURAR OAUTH
   ===================================================== */
   const auth = new google.auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
@@ -52,96 +56,129 @@ async function monitorarGmail(user) {
   });
 
   /* =====================================================
-     🔄 RENOVA TOKEN SOMENTE SE NECESSÁRIO
+     RENOVAR TOKEN SE NECESSÁRIO
   ===================================================== */
   if (precisaRenovar) {
     console.log("🔄 Renovando token Gmail...");
 
-    const { credentials } = await auth.refreshAccessToken();
+    try {
+      const { credentials } = await auth.refreshAccessToken();
 
-    await db.query(
-      `
-      UPDATE users
-      SET gmail_accessToken = ?, gmail_lastSync = NOW()
-      WHERE id = ?
-      `,
-      [credentials.access_token, user.id]
-    );
+      await db.query(
+        `
+        UPDATE users
+        SET gmail_accessToken = ?,
+            gmail_lastSync = NOW()
+        WHERE id = ?
+        `,
+        [credentials.access_token, user.id]
+      );
 
-    auth.setCredentials({
-      access_token: credentials.access_token,
-      refresh_token: user.gmail_refreshToken
-    });
+      auth.setCredentials({
+        access_token: credentials.access_token,
+        refresh_token: user.gmail_refreshToken
+      });
 
-    console.log("✅ Token Gmail renovado e salvo");
-  } else {
-    console.log("⏳ Token Gmail ainda válido — não renovado");
+      console.log("✅ Token Gmail renovado");
+    } catch (err) {
+      console.error("❌ Erro ao renovar token:", err.message);
+      throw new Error("FALHA_RENOVAR_TOKEN");
+    }
   }
 
   /* =====================================================
-     📧 CLIENT GMAIL
+     CONECTAR AO GMAIL
   ===================================================== */
   const gmail = google.gmail({ version: "v1", auth });
 
   // Teste de conexão
-  const profile = await gmail.users.getProfile({ userId: "me" });
-  console.log("✅ Gmail conectado:", profile.data.emailAddress);
-
-  /* =====================================================
-     🔍 BUSCA PDFs
-  ===================================================== */
-  const query =
-    "has:attachment filename:pdf newer_than:30d (boleto OR fatura OR pagamento)";
-  console.log("🔍 Query Gmail:", query);
-
-  const res = await gmail.users.messages.list({
-    userId: "me",
-    q: query,
-    maxResults: 20
-  });
-
-  const messages = res.data.messages || [];
-  console.log("📨 Mensagens encontradas:", messages.length);
-
-  for (const msg of messages) {
-    console.log("📧 Processando mensagem:", msg.id);
-
-    const full = await gmail.users.messages.get({
-      userId: "me",
-      id: msg.id
-    });
-
-    const parts = full.data.payload.parts || [];
-
-    for (const part of parts) {
-      if (!part.filename || !part.filename.toLowerCase().endsWith(".pdf")) {
-        continue;
-      }
-
-      console.log("📎 PDF encontrado:", part.filename);
-
-      const attach = await gmail.users.messages.attachments.get({
-        userId: "me",
-        messageId: msg.id,
-        id: part.body.attachmentId
-      });
-
-      const result = await salvarPdf({
-        userId: user.id,
-        gmailMessageId: msg.id,
-        nomeArquivo: part.filename,
-        base64: attach.data.data
-      });
-
-      console.log(
-        result?.isEncrypted
-          ? "🔐 PDF COM SENHA"
-          : "📄 PDF SEM SENHA"
-      );
-    }
+  try {
+    const profile = await gmail.users.getProfile({ userId: "me" });
+    console.log(`✅ Gmail conectado: ${profile.data.emailAddress}`);
+  } catch (err) {
+    console.error("❌ Falha ao conectar Gmail:", err.message);
+    throw new Error("FALHA_CONEXAO_GMAIL");
   }
 
-  console.log("✅ MONITORAMENTO GMAIL FINALIZADO");
+  /* =====================================================
+     BUSCAR E-MAILS COM PDFs
+  ===================================================== */
+  const query = "has:attachment filename:pdf newer_than:30d (boleto OR fatura OR pagamento OR cobrança)";
+  console.log(`🔍 Query: ${query}`);
+
+  try {
+    const res = await gmail.users.messages.list({
+      userId: "me",
+      q: query,
+      maxResults: 20
+    });
+
+    const messages = res.data.messages || [];
+    console.log(`📨 Mensagens encontradas: ${messages.length}`);
+
+    let pdfsProcessados = 0;
+
+    for (const msg of messages) {
+      try {
+        console.log(`📧 Processando: ${msg.id}`);
+
+        const full = await gmail.users.messages.get({
+          userId: "me",
+          id: msg.id
+        });
+
+        const parts = full.data.payload?.parts || [];
+
+        for (const part of parts) {
+          // Verifica se é PDF
+          if (!part.filename || !part.filename.toLowerCase().endsWith(".pdf")) {
+            continue;
+          }
+
+          // Verifica se tem attachmentId
+          if (!part.body?.attachmentId) {
+            continue;
+          }
+
+          console.log(`📎 PDF encontrado: ${part.filename}`);
+
+          // Baixa o anexo
+          const attach = await gmail.users.messages.attachments.get({
+            userId: "me",
+            messageId: msg.id,
+            id: part.body.attachmentId
+          });
+
+          // Salva e processa
+          const result = await salvarPdf({
+            userId: user.id,
+            gmailMessageId: msg.id,
+            nomeArquivo: part.filename,
+            base64: attach.data.data
+          });
+
+          console.log(
+            result.isEncrypted
+              ? `🔐 PDF COM SENHA: ${part.filename}`
+              : `📄 PDF PROCESSADO: ${part.filename}`
+          );
+
+          pdfsProcessados++;
+        }
+      } catch (msgErr) {
+        console.error(`❌ Erro ao processar mensagem ${msg.id}:`, msgErr.message);
+      }
+    }
+
+    console.log(`✅ Gmail monitorado | ${pdfsProcessados} PDFs processados`);
+
+  } catch (err) {
+    console.error("❌ Erro ao buscar mensagens:", err.message);
+    throw err;
+  }
 }
 
+/* =====================================================
+   EXPORTS
+===================================================== */
 module.exports = { monitorarGmail };
