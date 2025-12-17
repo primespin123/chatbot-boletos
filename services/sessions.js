@@ -1,32 +1,87 @@
+/* =====================================================
+   GERENCIADOR DE SESSÕES
+   
+   Armazena estado temporário de cada usuário WhatsApp
+   (ex: boleto atual, índice, aguardando comprovante)
+===================================================== */
+
 const sessions = new Map();
 
+/* =====================================================
+   NORMALIZAR CHAVE (REMOVE SUFIXO @...)
+===================================================== */
 function normalize(key) {
-  return String(key || "").replace(/@.*/, "");
+  if (!key) return "";
+  return String(key).replace(/@.*/, "").trim();
 }
 
+/* =====================================================
+   OBTER SESSÃO
+===================================================== */
 function getSession(key) {
-  return sessions.get(normalize(key)) || {};
+  const normalizedKey = normalize(key);
+  return sessions.get(normalizedKey) || {};
 }
 
+/* =====================================================
+   ATUALIZAR SESSÃO (MERGE COM EXISTENTE)
+===================================================== */
 function setSession(key, data) {
-  const k = normalize(key);
-  sessions.set(k, {
-    ...(sessions.get(k) || {}),
-    ...data
+  const normalizedKey = normalize(key);
+  const existing = sessions.get(normalizedKey) || {};
+  
+  sessions.set(normalizedKey, {
+    ...existing,
+    ...data,
+    updatedAt: new Date().toISOString()
   });
 }
 
-function clearAllSessions(req, res) {
-  sessions.clear();
-  console.log("🧹 Todas as sessões foram limpas");
-  if (res) {
-    return res.json({ success: true, message: "Sessões limpas com sucesso" });
-  }
+/* =====================================================
+   LIMPAR SESSÃO ESPECÍFICA
+===================================================== */
+function clearSession(key) {
+  const normalizedKey = normalize(key);
+  sessions.delete(normalizedKey);
+  console.log(`🧹 Sessão ${normalizedKey} limpa`);
 }
 
+/* =====================================================
+   LIMPAR TODAS AS SESSÕES (ENDPOINT)
+===================================================== */
+function clearAllSessions(req, res) {
+  const count = sessions.size;
+  sessions.clear();
+  console.log(`🧹 ${count} sessões limpas`);
+  
+  if (res) {
+    return res.json({ 
+      success: true, 
+      message: `${count} sessões limpas com sucesso` 
+    });
+  }
+  
+  return count;
+}
 
+/* =====================================================
+   LISTAR SESSÕES ATIVAS (DEBUG)
+===================================================== */
+function listSessions() {
+  const list = [];
+  sessions.forEach((value, key) => {
+    list.push({ key, ...value });
+  });
+  return list;
+}
+
+/* =====================================================
+   EXPORTS
+===================================================== */
 module.exports = {
   getSession,
   setSession,
-  clearAllSessions
+  clearSession,
+  clearAllSessions,
+  listSessions
 };
