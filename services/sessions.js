@@ -16,9 +16,11 @@ function setSession(key, data) {
   });
 }
 
-function clearAllSessions() {
-  for (const key in sessions) {
-    delete sessions[key];
+function clearAllSessions(req, res) {
+  sessions.clear();
+  console.log("🧹 Todas as sessões foram limpas");
+  if (res) {
+    return res.json({ success: true, message: "Sessões limpas com sucesso" });
   }
 }
 

@@ -1,5 +1,5 @@
 const OpenAI = require("openai");
-const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const client = new OpenAI({ apiKey: process.env.OPENAI_KEY });
 
 async function extrairBoleto(base64Pdf) {
   const response = await client.chat.completions.create({

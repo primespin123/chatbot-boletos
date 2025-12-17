@@ -43,7 +43,7 @@ async function extrairTextoPdf(buffer, senha = null) {
 /* ================= IA ================= */
 async function interpretarBoletoIA(texto) {
   const ai = await openai.chat.completions.create({
-    model: "gpt-4.1-mini",
+    model: "gpt-4o-mini",
     temperature: 0,
     messages: [
       {
