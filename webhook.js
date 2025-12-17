@@ -65,8 +65,12 @@ function formatarBoletoCompleto(b) {
     ? new Date(b.vencimento).toLocaleDateString("pt-BR")
     : "-";
 
+  // Adiciona label da categoria
+  const categoriaLabel = getCategoriaLabel(b.categoria);
+
   return (
     `🧾 *Boleto*\n\n` +
+    `📁 *Categoria:* ${categoriaLabel}\n` +
     `🏦 *Beneficiário:* ${b.beneficiario || "-"}\n` +
     `👤 *Pagador:* ${b.pagador || "-"}\n` +
     `💰 *Valor:* R$ ${valor}\n` +
