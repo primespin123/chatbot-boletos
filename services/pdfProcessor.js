@@ -318,6 +318,18 @@ async function processarPdfSemSenha(pdfId, userId) {
 
   await db.query("UPDATE pdf SET processed = 1 WHERE id = ?", [pdfId]);
   console.log(`✅ Boleto criado do PDF ${pdfId} - ${json.beneficiario} [${categoria}]`);
+
+  // Notifica usuário sobre novo boleto
+  try {
+    await notificarNovoBoleto(userId, {
+      beneficiario: json.beneficiario,
+      valor: json.valor,
+      vencimento: json.vencimento,
+      categoria
+    });
+  } catch (notifErr) {
+    console.error("⚠️ Erro ao notificar:", notifErr.message);
+  }
 }
 
 /* =====================================================
