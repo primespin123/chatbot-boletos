@@ -9,6 +9,7 @@ const db = require("./db");
 const { pdfjsLib } = require("./pdfSetup");
 const OpenAI = require("openai");
 const { categorizarBoleto } = require("./ai");
+const { notificarNovoBoleto } = require("./notificacoes");
 
 /* =====================================================
    CONFIGURAÇÃO OPENAI
