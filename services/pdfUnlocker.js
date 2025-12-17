@@ -153,12 +153,15 @@ ${texto.slice(0, 12000)}
     return { duplicado: true, codigoBarras: json.codigoBarras };
   }
 
+  // Determina categoria (IA ou fallback por palavras-chave)
+  const categoria = json.categoria || categorizarBoleto(json.beneficiario);
+
   // Insere novo boleto
   await db.query(
     `
     INSERT INTO boletos
-    (userId, beneficiario, pagador, codigoBarras, valor, vencimento, status, pdfId)
-    VALUES (?, ?, ?, ?, ?, ?, 'pendente', ?)
+    (userId, beneficiario, pagador, codigoBarras, valor, vencimento, status, categoria, pdfId)
+    VALUES (?, ?, ?, ?, ?, ?, 'pendente', ?, ?)
     `,
     [
       userId,
@@ -167,11 +170,12 @@ ${texto.slice(0, 12000)}
       json.codigoBarras,
       json.valor || "0",
       normalizarDataMysql(json.vencimento),
+      categoria,
       pdf.id
     ]
   );
 
-  console.log(`✅ Boleto criado: ${json.beneficiario} - ${json.codigoBarras}`);
+  console.log(`✅ Boleto criado: ${json.beneficiario} - ${json.codigoBarras} [${categoria}]`);
 
   // Marca PDF como processado
   await db.query(
