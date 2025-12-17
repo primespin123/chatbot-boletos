@@ -328,12 +328,35 @@ module.exports = async (req, res) => {
        6️⃣ SELEÇÃO DE BENEFICIÁRIO
     ===================================================== */
     if (listReplyId?.startsWith("BEN_")) {
-      const [, categoria, ...rest] = listId.split("_");
-      const beneficiario = decodeURIComponent(rest.join("_"));
+      // Formato: BEN_categoria_status_beneficiario ou BEN_categoria_beneficiario (legado)
+      const parts = listReplyId.split("_");
+      parts.shift(); // Remove "BEN"
+      
+      let categoria, status, beneficiario;
+      
+      // Verifica se tem status (novo formato: BEN_luz_pendentes_NomeBenef)
+      if (parts.length >= 3 && (parts[1] === "pendentes" || parts[1] === "pagos")) {
+        categoria = parts[0];
+        status = parts[1];
+        beneficiario = decodeURIComponent(parts.slice(2).join("_"));
+      } else {
+        // Formato legado: BEN_categoria_beneficiario
+        categoria = parts[0];
+        status = sess.status || "pendentes";
+        beneficiario = decodeURIComponent(parts.slice(1).join("_"));
+      }
 
-      console.log("👤 Beneficiário selecionado:", beneficiario);
+      console.log("👤 Beneficiário selecionado:", beneficiario, "| Categoria:", categoria, "| Status:", status);
 
-      const boletos = await getBoletos(userDbId, beneficiario, categoria);
+      // Busca boletos filtrando por categoria
+      let boletos;
+      if (Object.keys(CATEGORIAS).includes(categoria)) {
+        boletos = await getBoletosPorCategoria(userDbId, categoria, status);
+        // Filtra pelo beneficiário
+        boletos = boletos.filter(b => b.beneficiario && b.beneficiario.includes(beneficiario));
+      } else {
+        boletos = await getBoletos(userDbId, beneficiario, categoria);
+      }
 
       if (!boletos.length) {
         await sendText(from, "💜 Nenhum boleto encontrado para este beneficiário.");
