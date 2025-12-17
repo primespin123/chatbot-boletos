@@ -8,6 +8,7 @@ const {
   sendText,
   sendBeneficiarioList,
   sendBoletoComBotoes,
+  sendMainMenu,
   sendCategoryMenu
 } = require("./services/whapi");
 
@@ -15,7 +16,10 @@ const {
   getBeneficiariosDoBanco,
   getBoletos,
   saveComprovante,
-  getBoletoById
+  getBoletoById,
+  getCategoriasComContagem,
+  getBeneficiariosPorCategoria,
+  getBoletosPorCategoria
 } = require("./services/boletos");
 
 const {
