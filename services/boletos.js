@@ -326,8 +326,14 @@ async function contarBoletos(userId) {
    EXPORTS
 ===================================================== */
 module.exports = {
+  // Categorias
+  getCategoriasComContagem,
+  getBeneficiariosPorCategoria,
+  getBoletosPorCategoria,
+  // Legado (compatibilidade)
   getBeneficiariosDoBanco,
   getBoletos,
+  // Outros
   getBoletoById,
   saveComprovante,
   getComprovante,
