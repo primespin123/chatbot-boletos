@@ -161,17 +161,76 @@ module.exports = async (req, res) => {
        2️⃣ MENU DE BOLETOS
     ===================================================== */
     if (text.toLowerCase() === "boletos" || text.toLowerCase() === "menu") {
-      await sendCategoryMenu(from);
+      await sendMainMenu(from);
       return;
     }
 
     /* =====================================================
-       3️⃣ SELEÇÃO DE CATEGORIA
+       3️⃣ SELEÇÃO DE STATUS (PENDENTES/PAGOS)
     ===================================================== */
-    const categoryId = normalizeId(
+    const listReplyId = normalizeId(
       msg.interactive?.list_reply?.id ||
       msg.reply?.list_reply?.id
     );
+
+    // Seleção de status (pendentes ou pagos)
+    if (listReplyId?.startsWith("STATUS_")) {
+      const status = listReplyId.replace("STATUS_", ""); // pendentes ou pagos
+      
+      const categorias = await getCategoriasComContagem(userDbId, status);
+      
+      if (!categorias.length) {
+        await sendText(from, `💜 Nenhum boleto ${status === "pagos" ? "pago" : "pendente"} encontrado.`);
+        return;
+      }
+
+      setSession(from, {
+        userDbId,
+        userName,
+        status,
+        registrado: true
+      });
+
+      await sendCategoryMenu(from, categorias, status);
+      return;
+    }
+
+    /* =====================================================
+       3.1️⃣ SELEÇÃO DE CATEGORIA (NOVA)
+    ===================================================== */
+    // Formato: CAT_luz_pendentes ou CAT_agua_pagos
+    if (listReplyId?.startsWith("CAT_") && !listReplyId.startsWith("CAT_com_senha")) {
+      const parts = listReplyId.split("_");
+      // CAT_categoria_status
+      if (parts.length >= 3) {
+        const categoria = parts[1]; // luz, agua, etc
+        const status = parts[2]; // pendentes ou pagos
+        
+        const beneficiarios = await getBeneficiariosPorCategoria(userDbId, categoria, status);
+        
+        if (!beneficiarios.length) {
+          await sendText(from, `💜 Nenhum boleto encontrado nesta categoria.`);
+          return;
+        }
+
+        setSession(from, {
+          userDbId,
+          userName,
+          categoria,
+          status,
+          registrado: true
+        });
+
+        // Envia lista de beneficiários com prefixo que inclui categoria e status
+        await sendBeneficiarioList(from, `${categoria}_${status}`, beneficiarios);
+        return;
+      }
+    }
+
+    /* =====================================================
+       3.2️⃣ SELEÇÃO DE CATEGORIA LEGADA
+    ===================================================== */
+    const categoryId = listReplyId;
 
     if (categoryId?.startsWith("CAT_")) {
       const categoria = categoryId.replace("CAT_", "");
