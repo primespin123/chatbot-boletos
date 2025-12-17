@@ -166,9 +166,75 @@ function interpretIntent(text) {
 }
 
 /* =====================================================
+   CATEGORIZAÇÃO AUTOMÁTICA DE BOLETOS
+===================================================== */
+function categorizarBoleto(beneficiario) {
+  if (!beneficiario) return "outros";
+  
+  const b = beneficiario.toLowerCase();
+  
+  // Luz / Energia
+  const luz = ['cpfl', 'copel', 'cemig', 'enel', 'light', 'energisa', 'celesc', 'coelba', 'elektro', 'equatorial', 'neoenergia', 'celpe', 'cosern', 'energi', 'eletro', 'energia', 'bandeirante'];
+  if (luz.some(p => b.includes(p))) return "luz";
+  
+  // Água / Saneamento
+  const agua = ['sabesp', 'copasa', 'sanepar', 'cedae', 'cagece', 'embasa', 'compesa', 'caern', 'aguas', 'saneamento', 'dae', 'dmae', 'sanasa', 'corsan', 'casan', 'caesa'];
+  if (agua.some(p => b.includes(p))) return "agua";
+  
+  // Telefone / Internet
+  const telefone = ['vivo', 'claro', 'tim', 'oi telecom', 'net servicos', 'sky', 'nextel', 'algar', 'sercomtel', 'telefonica', 'telecom', 'internet', 'fibra', 'banda larga'];
+  if (telefone.some(p => b.includes(p))) return "telefone";
+  
+  // Aluguel / Imobiliário
+  const aluguel = ['imobili', 'aluguel', 'condominio', 'condomi', 'administrador', 'locacao', 'locação', 'imóvel', 'imovel', 'residencial'];
+  if (aluguel.some(p => b.includes(p))) return "aluguel";
+  
+  // Bancos / Financeiras
+  const banco = ['banco', 'bradesco', 'itau', 'itaú', 'santander', 'caixa econ', 'sicoob', 'sicredi', 'nubank', 'inter', 'c6 bank', 'financ', 'credito', 'crédito', 'emprestimo', 'empréstimo', 'bv financ', 'pan', 'bmg', 'safra', 'original'];
+  if (banco.some(p => b.includes(p))) return "banco";
+  
+  // Compras / Cartões
+  const compras = ['magazine', 'magalu', 'americanas', 'casas bahia', 'ponto frio', 'carrefour', 'extra', 'mercado', 'amazon', 'shopee', 'cartao', 'cartão', 'visa', 'mastercard', 'elo', 'hipercard', 'lojas', 'varejo'];
+  if (compras.some(p => b.includes(p))) return "compras";
+  
+  return "outros";
+}
+
+/* =====================================================
+   LABELS DAS CATEGORIAS
+===================================================== */
+const CATEGORIAS = {
+  luz: { emoji: "💡", nome: "Luz / Energia" },
+  agua: { emoji: "💧", nome: "Água" },
+  aluguel: { emoji: "🏠", nome: "Aluguel" },
+  telefone: { emoji: "📱", nome: "Telefone / Internet" },
+  banco: { emoji: "🏦", nome: "Bancos / Financeiras" },
+  compras: { emoji: "🛒", nome: "Compras / Cartões" },
+  outros: { emoji: "📋", nome: "Outros" }
+};
+
+function getCategoriaLabel(categoria) {
+  const cat = CATEGORIAS[categoria] || CATEGORIAS.outros;
+  return `${cat.emoji} ${cat.nome}`;
+}
+
+function getCategoriasDisponiveis() {
+  return Object.entries(CATEGORIAS).map(([key, val]) => ({
+    id: key,
+    emoji: val.emoji,
+    nome: val.nome,
+    label: `${val.emoji} ${val.nome}`
+  }));
+}
+
+/* =====================================================
    EXPORTS
 ===================================================== */
 module.exports = { 
   askAI, 
-  interpretIntent 
+  interpretIntent,
+  categorizarBoleto,
+  getCategoriaLabel,
+  getCategoriasDisponiveis,
+  CATEGORIAS
 };
