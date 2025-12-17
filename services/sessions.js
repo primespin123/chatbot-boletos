@@ -1,12 +1,30 @@
 const sessions = new Map();
-const normalize = p => String(p||"").replace(/@.*/, "");
 
-function setSession(phone,obj){
-  const k = normalize(phone);
-  sessions.set(k,{ ...(sessions.get(k)||{}), ...obj });
-}
-function getSession(phone){
-  return sessions.get(normalize(phone)) || {};
+function normalize(key) {
+  return String(key || "").replace(/@.*/, "");
 }
 
-module.exports = { setSession, getSession, normalize };
+function getSession(key) {
+  return sessions.get(normalize(key)) || {};
+}
+
+function setSession(key, data) {
+  const k = normalize(key);
+  sessions.set(k, {
+    ...(sessions.get(k) || {}),
+    ...data
+  });
+}
+
+function clearAllSessions() {
+  for (const key in sessions) {
+    delete sessions[key];
+  }
+}
+
+
+module.exports = {
+  getSession,
+  setSession,
+  clearAllSessions
+};

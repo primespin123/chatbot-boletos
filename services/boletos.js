@@ -1,28 +1,93 @@
-const { getDB } = require("./db");
+const db = require("./db");
 
-async function getBoletos(userId, categoria){
-  const db = getDB();
-  if (categoria === "novos")
-    return db.query("SELECT * FROM boletos WHERE usuarioId=? AND DATE(criadoEm)=CURDATE()", [userId]).then(r=>r[0]);
+/* =====================================================
+   BENEFICIÁRIOS (SOMENTE DO USUÁRIO)
+===================================================== */
+async function getBeneficiariosDoBanco(userId, categoria) {
+  if (!userId) {
+    throw new Error("USER_ID_OBRIGATORIO");
+  }
 
-  if (categoria === "atrasados")
-    return db.query("SELECT * FROM boletos WHERE usuarioId=? AND status!='pago' AND vencimento < NOW()", [userId]).then(r=>r[0]);
+  let sql = `
+    SELECT DISTINCT beneficiario
+    FROM boletos
+    WHERE userId = ?
+  `;
+  const params = [userId];
 
-  if (categoria === "pagos")
-    return db.query("SELECT * FROM boletos WHERE usuarioId=? AND status='pago'", [userId]).then(r=>r[0]);
+  if (categoria === "pagos") {
+    sql += " AND status = 'pago'";
+  }
 
-  return [];
+  if (categoria === "atrasados") {
+    sql += " AND status != 'pago'";
+  }
+
+  const [rows] = await db.query(sql, params);
+  return rows.map(r => r.beneficiario);
 }
 
-async function saveComprovante(boletoId, url){
-  const db = getDB();
-  await db.query("UPDATE boletos SET comprovante_url=? WHERE id=? LIMIT 1",[url, boletoId]);
+/* =====================================================
+   BOLETOS (SOMENTE DO USUÁRIO)
+===================================================== */
+async function getBoletos(userId, beneficiario, categoria) {
+  if (!userId) {
+    throw new Error("USER_ID_OBRIGATORIO");
+  }
+
+  let sql = `
+    SELECT *
+    FROM boletos
+    WHERE userId = ?
+      AND beneficiario LIKE ?
+  `;
+
+  const params = [
+    userId,
+    `%${beneficiario}%`
+  ];
+
+  if (categoria === "pagos") {
+    sql += " AND status = 'pago'";
+  }
+
+  if (categoria === "atrasados") {
+    sql += " AND status != 'pago'";
+  }
+
+  sql += " ORDER BY vencimento ASC";
+
+  const [rows] = await db.query(sql, params);
+  return rows;
 }
 
-async function getComprovante(boletoId){
-  const db = getDB();
-  const [rows] = await db.query("SELECT comprovante_url FROM boletos WHERE id=? LIMIT 1",[boletoId]);
+/* =====================================================
+   COMPROVANTE
+===================================================== */
+async function saveComprovante(boletoId, comprovanteBase64) {
+  await db.query(
+    `
+    UPDATE boletos
+    SET status = 'pago',
+        comprovante_url = ?
+    WHERE id = ?
+    `,
+    [comprovanteBase64, boletoId]
+  );
+}
+
+
+async function getComprovante(boletoId) {
+  const [rows] = await db.query(
+    "SELECT comprovante_url FROM boletos WHERE id = ? LIMIT 1",
+    [boletoId]
+  );
   return rows.length ? rows[0].comprovante_url : null;
 }
 
-module.exports = { getBoletos, saveComprovante, getComprovante };
+module.exports = {
+  getBeneficiariosDoBanco,
+  getBoletos,
+  saveComprovante,
+  getComprovante
+};
