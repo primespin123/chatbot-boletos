@@ -448,36 +448,115 @@ module.exports = async (req, res) => {
        8️⃣ INTERPRETAR INTENÇÃO POR TEXTO
     ===================================================== */
     if (text) {
-      const intent = interpretIntent(text);
+      // Contexto para a IA
+      const contexto = {
+        userName,
+        userDbId,
+        temBoleto: !!sess.boletos?.length,
+        boletoAtual: sess.boletos?.[sess.boletoIndex || 0]?.id,
+        beneficiario: sess.boletos?.[sess.boletoIndex || 0]?.beneficiario
+      };
+
+      const intent = interpretIntent(text, contexto);
       console.log("🧠 Intent:", intent);
 
-      // Menu
-      if (intent.intent === "menu") {
-        await sendText(
-          from,
-          `Olá, ${userName}! 💜\n\n` +
-          `Sou a Aysha, sua assistente de boletos!\n\n` +
-          `Digite *boletos* para ver suas opções.`
-        );
+      // Saudação
+      if (intent.intent === "saudacao") {
+        const resposta = getRespostaHumanizada("saudacao", { userName });
+        await sendText(from, resposta);
         return;
       }
 
-      // Boletos
-      if (intent.intent === "boletos") {
-        await sendCategoryMenu(from);
+      // Menu / Ajuda
+      if (intent.intent === "menu") {
+        const resposta = getRespostaHumanizada("menu", { userName });
+        await sendText(from, resposta);
+        await sendMainMenu(from);
         return;
+      }
+
+      // Ver Boletos
+      if (intent.intent === "ver_boletos") {
+        const resposta = getRespostaHumanizada("ver_boletos", { userName });
+        await sendText(from, resposta);
+        await sendMainMenu(from);
+        return;
+      }
+
+      // Criar Lembrete
+      if (intent.intent === "criar_lembrete") {
+        const dias = intent.dias || 3;
+        const boletoId = intent.boletoId || sess.boletos?.[sess.boletoIndex || 0]?.id;
+        
+        const resultado = await criarLembrete(userDbId, boletoId, dias);
+        
+        if (resultado) {
+          const resposta = getRespostaHumanizada("lembrete_criado", { userName, dias });
+          await sendText(from, resposta);
+        } else {
+          await sendText(from, `Ops, não consegui criar o lembrete. Tente novamente! 💜`);
+        }
+        return;
+      }
+
+      // Pedir dias para lembrete
+      if (intent.intent === "pedir_dias_lembrete") {
+        const resposta = getRespostaHumanizada("pedir_dias", { userName });
+        await sendText(from, resposta);
+        setSession(from, { ...sess, awaitingLembreteDias: true });
+        return;
+      }
+
+      // Se estava aguardando dias do lembrete
+      if (sess.awaitingLembreteDias) {
+        const dias = parseInt(text);
+        if (!isNaN(dias) && dias > 0 && dias <= 365) {
+          const boletoId = sess.boletos?.[sess.boletoIndex || 0]?.id;
+          const resultado = await criarLembrete(userDbId, boletoId, dias);
+          
+          if (resultado) {
+            const resposta = getRespostaHumanizada("lembrete_criado", { userName, dias });
+            await sendText(from, resposta);
+          }
+          setSession(from, { ...sess, awaitingLembreteDias: false });
+          return;
+        }
       }
 
       // Categoria específica
-      if (intent.categoria) {
-        const beneficiarios = await getBeneficiariosDoBanco(userDbId, intent.categoria);
+      if (intent.intent === "categoria" && intent.categoria) {
+        const categorias = await getCategoriasComContagem(userDbId, "pendentes");
+        const catEncontrada = categorias.find(c => c.id === intent.categoria);
         
-        if (!beneficiarios.length) {
-          await sendText(from, "💜 Nenhum boleto encontrado nesta categoria.");
-          return;
+        if (catEncontrada && catEncontrada.total > 0) {
+          await sendText(from, `Vou te mostrar os boletos de ${getCategoriaLabel(intent.categoria)}! 💜`);
+          const beneficiarios = await getBeneficiariosPorCategoria(userDbId, intent.categoria, "pendentes");
+          await sendBeneficiarioList(from, `${intent.categoria}_pendentes`, beneficiarios);
+        } else {
+          await sendText(from, `Você não tem boletos pendentes de ${getCategoriaLabel(intent.categoria)}! 💜`);
         }
+        return;
+      }
 
-        await sendBeneficiarioList(from, intent.categoria, beneficiarios);
+      // Status específico
+      if (intent.intent === "status") {
+        const categorias = await getCategoriasComContagem(userDbId, intent.status);
+        if (categorias.length) {
+          await sendCategoryMenu(from, categorias, intent.status);
+        } else {
+          await sendText(from, `Nenhum boleto ${intent.status === "pagos" ? "pago" : "pendente"} encontrado! 💜`);
+        }
+        return;
+      }
+
+      // Código de barras
+      if (intent.intent === "codigo_barras" && sess.boletos) {
+        const boleto = sess.boletos[sess.boletoIndex || 0];
+        if (boleto?.codigoBarras) {
+          await sendText(from, `📋 *Código de Barras:*\n\nAqui está o código pra você copiar:\n\n\`${boleto.codigoBarras}\``);
+        } else {
+          await sendText(from, "Não encontrei o código de barras desse boleto. 😕");
+        }
         return;
       }
 
@@ -486,7 +565,7 @@ module.exports = async (req, res) => {
         const index = (sess.boletoIndex || 0) + 1;
         
         if (index >= sess.boletos.length) {
-          await sendText(from, "✅ Este foi o último boleto.");
+          await sendText(from, "✅ Esse foi o último boleto da lista!");
           return;
         }
 
@@ -496,29 +575,67 @@ module.exports = async (req, res) => {
         return;
       }
 
-      // Copiar código por texto
-      if (intent.intent === "copiar_codigo" && sess.boletos) {
+      // Enviar comprovante
+      if (intent.intent === "enviar_comprovante" && sess.boletos) {
         const boleto = sess.boletos[sess.boletoIndex || 0];
-        if (boleto?.codigoBarras) {
-          await sendText(from, `📋 *Código de Barras:*\n\n\`${boleto.codigoBarras}\``);
+        if (boleto) {
+          setSession(from, { ...sess, awaitingProofFor: boleto.id });
+          await sendText(from, `Beleza! Envia a *foto do comprovante* que eu vinculo ao boleto de ${boleto.beneficiario}! 📎`);
         }
         return;
       }
 
       // Pular PDF
-      if (intent.intent === "pular_pdf" && sess.awaitingPdfPasswordFor) {
-        await sendText(from, "⏭️ PDF pulado.");
+      if (intent.intent === "pular" && sess.awaitingPdfPasswordFor) {
+        await sendText(from, "Tudo bem, pulei esse PDF! 👍");
         setSession(from, { userDbId, userName, registrado: true });
+        return;
+      }
+
+      // Agradecimento
+      if (intent.intent === "agradecimento") {
+        const resposta = getRespostaHumanizada("agradecimento", { userName });
+        await sendText(from, resposta);
         return;
       }
     }
 
     /* =====================================================
-       9️⃣ FALLBACK - IA CONVERSACIONAL
+       9️⃣ FALLBACK - IA CONVERSACIONAL CONTEXTUAL
     ===================================================== */
     if (text) {
-      const reply = await askAI(text);
-      await sendText(from, reply);
+      const contexto = {
+        userName,
+        temBoleto: !!sess.boletos?.length,
+        beneficiario: sess.boletos?.[sess.boletoIndex || 0]?.beneficiario
+      };
+
+      // Chama IA com contexto
+      const reply = await askAI(text, contexto);
+      
+      // Verifica se a IA identificou uma ação
+      const acao = extrairAcao(reply);
+      const respostaLimpa = limparResposta(reply);
+      
+      // Envia resposta (sem as tags de ação)
+      if (respostaLimpa) {
+        await sendText(from, respostaLimpa);
+      }
+
+      // Executa ação se houver
+      if (acao) {
+        if (acao.tipo === "menu_boletos") {
+          await sendMainMenu(from);
+        } else if (acao.tipo === "lembrete" && acao.dias) {
+          const boletoId = sess.boletos?.[sess.boletoIndex || 0]?.id;
+          await criarLembrete(userDbId, boletoId, acao.dias);
+        } else if (acao.tipo === "codigo_barras" && sess.boletos) {
+          const boleto = sess.boletos[sess.boletoIndex || 0];
+          if (boleto?.codigoBarras) {
+            await sendText(from, `📋 *Código de Barras:*\n\n\`${boleto.codigoBarras}\``);
+          }
+        }
+      }
     }
 
   } catch (err) {
